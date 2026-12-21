@@ -13,6 +13,13 @@ jobs:
   build:
     # C++ 编译在 Mac（Rosetta 跑 amd64 工具链，10 核 M4）；锁 macOS label
     runs-on: [self-hosted, macOS]
+    env:
+      # 独立 docker 配置目录：login 把凭据写进内联 config.json，不进共享的登录钥匙串。
+      # 本机所有 self-hosted runner 同用户共用一把钥匙串，其他 job 的 docker logout 会抹掉共享凭据，
+      # 本 job 编译约 27 分钟，推送时凭据已丢 → buildx 退化为匿名推送（insufficient_scope）。
+      # BUILDX_CONFIG 钉回共享目录，沿用 ci-builder 的节点配置。
+      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+      BUILDX_CONFIG: /Users/deadwalk/.docker/buildx
     steps:
       - name: Checkout main repo
         uses: actions/checkout@v4
@@ -38,6 +45,13 @@ jobs:
           mod-zone-difficulty https://github.com/domonic18/mod-zone-difficulty.git
           mod-feishu-chat https://github.com/domonic18/mod-feishu-chat.git
           EOF
+
+      - name: Isolate docker config
+        # buildx 插件与 docker context（ci-builder 节点指向 desktop-linux）仍从 ~/.docker 取
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          ln -sfn "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
+          ln -sfn "$HOME/.docker/contexts" "$DOCKER_CONFIG/contexts"
 
       - name: Login to Tencent Cloud TCR
         uses: docker/login-action@v3
