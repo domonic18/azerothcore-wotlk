@@ -13,9 +13,6 @@ jobs:
   build:
     # C++ 编译在 Mac（Rosetta 跑 amd64 工具链，10 核 M4）；锁 macOS label
     runs-on: [self-hosted, macOS]
-    env:
-      # DOCKER_CONFIG 独立后 buildx 配置目录默认会跟着跑过去；钉回共享目录以沿用 ci-builder 的节点配置
-      BUILDX_CONFIG: /Users/deadwalk/.docker/buildx
     steps:
       - name: Checkout main repo
         uses: actions/checkout@v4
@@ -42,25 +39,17 @@ jobs:
           mod-feishu-chat https://github.com/domonic18/mod-feishu-chat.git
           EOF
 
-      - name: Isolate docker config
-        # 独立 docker 配置目录：login 把凭据写进内联 config.json，不进共享的登录钥匙串。
-        # 本机所有 self-hosted runner 同用户共用一把钥匙串，其他 job 的 docker logout 会抹掉共享凭据，
-        # 本 job 编译约 27 分钟，推送时凭据已丢 → buildx 退化为匿名推送（insufficient_scope）。
-        # buildx 插件与 docker context（ci-builder 节点指向 desktop-linux）仍从 ~/.docker 取。
-        # DOCKER_CONFIG 不能写进 job 级 env：job 级 env 不提供 runner 上下文，用 GITHUB_ENV 导出。
+      - name: Set registry auth (inline DOCKER_AUTH_CONFIG, bypasses keychain)
+        # 不用 docker login：本机所有 self-hosted runner 同用户共用一把登录钥匙串（credsStore: osxkeychain），
+        # 其他 job 的 docker logout 会抹掉共享凭据；本 job 编译约 27 分钟，推送时凭据已丢 → buildx 退化为
+        # 匿名推送（insufficient_scope）。DOCKER_AUTH_CONFIG 的内联凭据在 docker/cli 里优先于钥匙串
+        # （memorystore 先查、钥匙串只作回退），本 job 不再 login/logout，彻底不碰共享钥匙串。
+        env:
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
         run: |
-          cfg="$RUNNER_TEMP/docker-config"
-          mkdir -p "$cfg"
-          ln -sfn "$HOME/.docker/cli-plugins" "$cfg/cli-plugins"
-          ln -sfn "$HOME/.docker/contexts" "$cfg/contexts"
-          echo "DOCKER_CONFIG=$cfg" >> "$GITHUB_ENV"
-
-      - name: Login to Tencent Cloud TCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.TCR_USERNAME }}
-          password: ${{ secrets.TCR_PASSWORD }}
+          auth=$(printf '%s:%s' "$TCR_USERNAME" "$TCR_PASSWORD" | base64 | tr -d '\n')
+          echo "DOCKER_AUTH_CONFIG={\"auths\":{\"${REGISTRY}\":{\"auth\":\"${auth}\"}}}" >> "$GITHUB_ENV"
 
       # 本机持久 builder（buildkitd 配国内 docker.io 镜像源 + 本地缓存跨 job 持久，见 ~/Workspace/actions-runner/buildkitd.toml）
       - name: Select builder
