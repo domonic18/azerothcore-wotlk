@@ -14,11 +14,7 @@ jobs:
     # C++ 编译在 Mac（Rosetta 跑 amd64 工具链，10 核 M4）；锁 macOS label
     runs-on: [self-hosted, macOS]
     env:
-      # 独立 docker 配置目录：login 把凭据写进内联 config.json，不进共享的登录钥匙串。
-      # 本机所有 self-hosted runner 同用户共用一把钥匙串，其他 job 的 docker logout 会抹掉共享凭据，
-      # 本 job 编译约 27 分钟，推送时凭据已丢 → buildx 退化为匿名推送（insufficient_scope）。
-      # BUILDX_CONFIG 钉回共享目录，沿用 ci-builder 的节点配置。
-      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+      # DOCKER_CONFIG 独立后 buildx 配置目录默认会跟着跑过去；钉回共享目录以沿用 ci-builder 的节点配置
       BUILDX_CONFIG: /Users/deadwalk/.docker/buildx
     steps:
       - name: Checkout main repo
@@ -47,11 +43,17 @@ jobs:
           EOF
 
       - name: Isolate docker config
-        # buildx 插件与 docker context（ci-builder 节点指向 desktop-linux）仍从 ~/.docker 取
+        # 独立 docker 配置目录：login 把凭据写进内联 config.json，不进共享的登录钥匙串。
+        # 本机所有 self-hosted runner 同用户共用一把钥匙串，其他 job 的 docker logout 会抹掉共享凭据，
+        # 本 job 编译约 27 分钟，推送时凭据已丢 → buildx 退化为匿名推送（insufficient_scope）。
+        # buildx 插件与 docker context（ci-builder 节点指向 desktop-linux）仍从 ~/.docker 取。
+        # DOCKER_CONFIG 不能写进 job 级 env：job 级 env 不提供 runner 上下文，用 GITHUB_ENV 导出。
         run: |
-          mkdir -p "$DOCKER_CONFIG"
-          ln -sfn "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
-          ln -sfn "$HOME/.docker/contexts" "$DOCKER_CONFIG/contexts"
+          cfg="$RUNNER_TEMP/docker-config"
+          mkdir -p "$cfg"
+          ln -sfn "$HOME/.docker/cli-plugins" "$cfg/cli-plugins"
+          ln -sfn "$HOME/.docker/contexts" "$cfg/contexts"
+          echo "DOCKER_CONFIG=$cfg" >> "$GITHUB_ENV"
 
       - name: Login to Tencent Cloud TCR
         uses: docker/login-action@v3
